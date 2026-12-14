@@ -19,8 +19,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import com.example.salesforce.core.ui.PakistanTime
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -29,15 +31,13 @@ fun NativeDateTimePickerDialog(
     onDateTimeSelected: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val initialDatePickerMillis = PakistanTime.datePickerSelectionMillis(initialDateTimeMillis)
-    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialDatePickerMillis)
+    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialDateTimeMillis)
     var showTimePicker by remember { mutableStateOf(false) }
-    var selectedMillis by remember { mutableStateOf(initialDatePickerMillis) }
-    val currentPakistanTime = remember { PakistanTime.nowCalendar() }
+    var selectedMillis by remember { mutableStateOf(initialDateTimeMillis) }
 
     val timePickerState = rememberTimePickerState(
-        initialHour = currentPakistanTime.get(Calendar.HOUR_OF_DAY),
-        initialMinute = currentPakistanTime.get(Calendar.MINUTE),
+        initialHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+        initialMinute = Calendar.getInstance().get(Calendar.MINUTE),
         is24Hour = true,
     )
 
@@ -46,7 +46,7 @@ fun NativeDateTimePickerDialog(
             onDismissRequest = onDismiss,
             confirmButton = {
                 TextButton(onClick = {
-                    selectedMillis = datePickerState.selectedDateMillis ?: initialDatePickerMillis
+                    selectedMillis = datePickerState.selectedDateMillis ?: initialDateTimeMillis
                     showTimePicker = true
                 }) {
                     Text("Next: Select Time")
@@ -61,7 +61,7 @@ fun NativeDateTimePickerDialog(
     } else {
         AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text("Select Follow-up Time (PKT)") },
+            title = { Text("Select Follow-up Time") },
             text = {
                 Box(
                     modifier = Modifier.fillMaxWidth(),
@@ -72,15 +72,17 @@ fun NativeDateTimePickerDialog(
             },
             confirmButton = {
                 Button(onClick = {
-                    val pakistanCalendar = PakistanTime.nowCalendar().apply {
+                    val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
                         timeInMillis = selectedMillis
                         set(Calendar.HOUR_OF_DAY, timePickerState.hour)
                         set(Calendar.MINUTE, timePickerState.minute)
                         set(Calendar.SECOND, 0)
-                        set(Calendar.MILLISECOND, 0)
                     }
-
-                    onDateTimeSelected(PakistanTime.formatApiDateTime(pakistanCalendar))
+                    val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.getDefault()).apply {
+                        timeZone = TimeZone.getTimeZone("UTC")
+                    }
+                    val isoString = sdf.format(cal.time)
+                    onDateTimeSelected(isoString)
                 }) {
                     Text("Confirm Date & Time")
                 }

@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "SalesForce"
+rootProject.name = "MySalesForce"
 include(":app")

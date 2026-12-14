@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,15 +41,30 @@ fun MainAppScreen(
     var selectedTab by remember {
         mutableStateOf(SalesTab.Home)
     }
+
     var dashboardSubScreen by remember {
         mutableStateOf<DashboardSubScreen>(DashboardSubScreen.Grid)
     }
+
+    var homeResetKey by remember { mutableIntStateOf(0) }
+    var dashboardResetKey by remember { mutableIntStateOf(0) }
 
     Scaffold(
         bottomBar = {
             SalesBottomNavigation(
                 selectedTab = selectedTab,
-                onTabSelected = { selectedTab = it },
+                onTabSelected = { tab ->
+                    if (tab == SalesTab.Home) {
+                        homeResetKey++
+                        selectedTab = SalesTab.Home
+                    } else if (tab == SalesTab.Dashboard) {
+                        dashboardSubScreen = DashboardSubScreen.Grid
+                        dashboardResetKey++
+                        selectedTab = SalesTab.Dashboard
+                    } else {
+                        selectedTab = tab
+                    }
+                },
             )
         },
     ) { innerPadding ->
@@ -90,7 +106,9 @@ fun MainAppScreen(
             ) { targetTab ->
                 when (targetTab) {
                     SalesTab.Home -> HomeScreen(
+                        repository = repository,
                         userResponse = userResponse,
+                        resetTrigger = homeResetKey,
                         onRefresh = onRefresh,
                     )
                     SalesTab.Dashboard -> DashboardScreen(
@@ -100,6 +118,8 @@ fun MainAppScreen(
                         onSubScreenChange = { dashboardSubScreen = it },
                     )
                     SalesTab.Profile -> ProfileScreen(
+                        currentUser = userResponse,
+                        repository = repository,
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
                         onLogout = onLogout,

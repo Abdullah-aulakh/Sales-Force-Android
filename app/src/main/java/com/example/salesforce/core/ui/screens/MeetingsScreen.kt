@@ -1,5 +1,10 @@
 package com.example.salesforce.core.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,12 +31,14 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -42,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,10 +61,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.salesforce.core.errors.AppError
+import com.example.salesforce.core.location.LocationService
+import com.example.salesforce.core.network.ApiException
 import com.example.salesforce.core.network.AuthRepository
 import com.example.salesforce.core.network.Customer
 import com.example.salesforce.core.network.CustomerCreateRequest
@@ -66,12 +77,12 @@ import com.example.salesforce.core.network.MeetingCreateRequest
 import com.example.salesforce.core.network.OrderItemPayload
 import com.example.salesforce.core.network.Product
 import com.example.salesforce.core.network.UserResponse
-import com.example.salesforce.core.ui.PakistanTime
-import com.example.salesforce.core.ui.components.MonthYearPickerHeader
+import com.example.salesforce.core.ui.components.DatePickerHeader
 import com.example.salesforce.core.ui.components.NativeDateTimePickerDialog
+import com.example.salesforce.core.ui.components.formatOrdinalDate
+import com.example.salesforce.core.ui.components.getTodayIsoDate
 import com.example.salesforce.core.ui.notifications.LocalAppNotifier
 import kotlinx.coroutines.launch
-import java.util.Calendar
 
 @Composable
 fun MeetingsScreen(
@@ -87,18 +98,25 @@ fun MeetingsScreen(
     var isLoading by remember { mutableStateOf(true) }
     var showCreateSubScreen by remember { mutableStateOf(false) }
     var meetingToEdit by remember { mutableStateOf<Meeting?>(null) }
+    var historyCustomer by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedStatusFilter by remember { mutableStateOf("ALL") }
+    var selectedDateIso by remember { mutableStateOf(getTodayIsoDate()) }
 
-    val currentCal = Calendar.getInstance(PakistanTime.timeZone)
-    var selectedYear by remember { mutableStateOf(currentCal.get(Calendar.YEAR)) }
-    var selectedMonth by remember { mutableStateOf(currentCal.get(Calendar.MONTH) + 1) }
-
-    fun loadData(query: String? = null) {
+    fun loadData(query: String? = null, dateIso: String = selectedDateIso) {
         scope.launch {
             isLoading = true
             try {
-                meetings = repository.getMeetings(customerName = query?.ifBlank { null })
+                val dateMeetings = repository.getMeetingsByDate(date = dateIso, executiveId = currentUser?.id)
                 customers = repository.getCustomers()
+                meetings = if (query.isNullOrBlank()) {
+                    dateMeetings
+                } else {
+                    dateMeetings.filter { m ->
+                        val customer = customers.find { c -> c.id == m.customerId }
+                        customer?.name?.contains(query, ignoreCase = true) == true
+                    }
+                }
             } catch (e: Exception) {
                 notifier.error("MeetingsScreen", "loadData", AppError.BACKEND_ERROR, e)
             } finally {
@@ -107,18 +125,25 @@ fun MeetingsScreen(
         }
     }
 
-    LaunchedEffect(searchQuery) {
-        loadData(searchQuery)
+    LaunchedEffect(searchQuery, selectedDateIso) {
+        loadData(searchQuery, selectedDateIso)
     }
 
-    if (showCreateSubScreen) {
+    if (historyCustomer != null) {
+        CustomerMeetingHistorySubScreen(
+            customerId = historyCustomer!!.first,
+            customerName = historyCustomer!!.second,
+            repository = repository,
+            onBack = { historyCustomer = null },
+        )
+    } else if (showCreateSubScreen) {
         CreateMeetingSubScreen(
             repository = repository,
             currentUser = currentUser,
             onBack = { showCreateSubScreen = false },
             onMeetingCreated = {
                 showCreateSubScreen = false
-                loadData(searchQuery)
+                loadData(searchQuery, selectedDateIso)
             },
         )
     } else if (meetingToEdit != null) {
@@ -131,29 +156,21 @@ fun MeetingsScreen(
             onBack = { meetingToEdit = null },
             onUpdated = {
                 meetingToEdit = null
-                loadData(searchQuery)
+                loadData(searchQuery, selectedDateIso)
             },
         )
     } else {
-        // Only show successful or rejected meetings in Meetings Screen
-        val filteredMeetings = meetings
-            .filter { meeting ->
-                val isMeetingStatus = meeting.status == "successful" || meeting.status == "rejected"
-                val timeToCheck = meeting.updatedAt ?: meeting.createdAt
-                isMeetingStatus && try {
-                    val parts = timeToCheck.split("T")[0].split("-")
-                    if (parts.size >= 2) {
-                        val y = parts[0].toIntOrNull()
-                        val m = parts[1].toIntOrNull()
-                        y == selectedYear && m == selectedMonth
-                    } else {
-                        true
-                    }
-                } catch (_: Exception) {
-                    true
-                }
-            }
-            .sortedByDescending { it.id }
+        val statusFiltered = meetings.filter { meeting ->
+            if (selectedStatusFilter == "ALL") true else meeting.status == selectedStatusFilter
+        }
+        val (followUpMeetings, otherMeetings) = statusFiltered.partition { it.status == "follow_up" }
+        val latestFollowUpsPerCustomer = followUpMeetings
+            .groupBy { it.customerId }
+            .mapValues { (_, list) -> list.maxByOrNull { m -> m.id } }
+            .values
+            .filterNotNull()
+
+        val filteredMeetings = (otherMeetings + latestFollowUpsPerCustomer).sortedByDescending { it.id }
 
         Column(
             modifier = Modifier
@@ -201,24 +218,65 @@ fun MeetingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                label = { Text("Filter by customer name...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-            )
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Filter by customer name...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                )
+
+                var filterMenuExpanded by remember { mutableStateOf(false) }
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selectedStatusFilter != "ALL") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(54.dp),
+                    ) {
+                        IconButton(onClick = { filterMenuExpanded = true }) {
+                            Icon(
+                                imageVector = Icons.Rounded.FilterList,
+                                contentDescription = "Filter Status",
+                                tint = if (selectedStatusFilter != "ALL") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = filterMenuExpanded,
+                        onDismissRequest = { filterMenuExpanded = false },
+                    ) {
+                        listOf("ALL", "successful", "follow_up", "rejected").forEach { statusOption ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (statusOption == "ALL") "All Statuses" else statusOption.replace("_", " ").uppercase(),
+                                        fontWeight = if (selectedStatusFilter == statusOption) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                },
+                                onClick = {
+                                    selectedStatusFilter = statusOption
+                                    filterMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            MonthYearPickerHeader(
-                selectedYear = selectedYear,
-                selectedMonth = selectedMonth,
-                onYearMonthChanged = { y, m ->
-                    selectedYear = y
-                    selectedMonth = m
+            DatePickerHeader(
+                selectedDateIso = selectedDateIso,
+                onDateSelected = { newDate ->
+                    selectedDateIso = newDate
                 },
             )
 
@@ -230,7 +288,7 @@ fun MeetingsScreen(
                 }
             } else if (filteredMeetings.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No meetings found for $selectedMonth/$selectedYear.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("No meetings found for ${formatOrdinalDate(selectedDateIso)}.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 LazyColumn(
@@ -241,7 +299,7 @@ fun MeetingsScreen(
                         val customer = customers.find { it.id == meeting.customerId }
                         val customerName = customer?.name ?: "Customer #${meeting.customerId}"
                         val business = customer?.businessName ?: "N/A"
-                        val formattedDate = formatHumanDateTime(meeting.updatedAt ?: meeting.createdAt)
+                        val formattedDate = formatHumanDateTime(meeting.createdAt)
 
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -276,6 +334,7 @@ fun MeetingsScreen(
                                         shape = RoundedCornerShape(6.dp),
                                         color = when (meeting.status) {
                                             "successful" -> MaterialTheme.colorScheme.primaryContainer
+                                            "follow_up" -> MaterialTheme.colorScheme.tertiaryContainer
                                             else -> MaterialTheme.colorScheme.errorContainer
                                         },
                                     ) {
@@ -285,6 +344,7 @@ fun MeetingsScreen(
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                             color = when (meeting.status) {
                                                 "successful" -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                "follow_up" -> MaterialTheme.colorScheme.onTertiaryContainer
                                                 else -> MaterialTheme.colorScheme.onErrorContainer
                                             },
                                         )
@@ -308,18 +368,28 @@ fun MeetingsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = "Updated: $formattedDate",
+                                        text = "Created: $formattedDate",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    if (customer != null) {
-                                        IconButton(onClick = { meetingToEdit = meeting }) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        IconButton(onClick = { historyCustomer = Pair(meeting.customerId, customerName) }) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Edit,
-                                                contentDescription = "Edit Meeting",
-                                                tint = MaterialTheme.colorScheme.primary,
+                                                imageVector = Icons.Rounded.History,
+                                                contentDescription = "Customer History",
+                                                tint = MaterialTheme.colorScheme.secondary,
                                                 modifier = Modifier.size(20.dp),
                                             )
+                                        }
+                                        if (customer != null) {
+                                            IconButton(onClick = { meetingToEdit = meeting }) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Edit,
+                                                    contentDescription = "Edit Meeting",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -340,25 +410,35 @@ fun CreateMeetingSubScreen(
     onBack: () -> Unit,
     onMeetingCreated: () -> Unit,
 ) {
+    val context = LocalContext.current
     val notifier = LocalAppNotifier.current
     val scope = rememberCoroutineScope()
+    val locationService = remember { LocationService(context) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { _ -> }
 
     var custName by remember { mutableStateOf("") }
     var custBusiness by remember { mutableStateOf("") }
     var custCell by remember { mutableStateOf("") }
     var custAddress by remember { mutableStateOf("") }
+    var custCnic by remember { mutableStateOf("") }
+    var amountText by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("successful") }
     var followUpTimeIso by remember { mutableStateOf("") }
     var followUpDisplayStr by remember { mutableStateOf("Select Date & Time...") }
     var showDateTimePicker by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
     var isCreating by remember { mutableStateOf(false) }
+    val clientRequestId = remember { java.util.UUID.randomUUID().toString() }
 
+    // Product single-select RadioButton state
     var industries by remember { mutableStateOf<List<Industry>>(emptyList()) }
     var selectedIndustry by remember { mutableStateOf<Industry?>(null) }
     var productSearchQuery by remember { mutableStateOf("") }
     var products by remember { mutableStateOf<List<Product>>(emptyList()) }
-    var selectedProducts by remember { mutableStateOf<Set<Product>>(emptySet()) }
+    var selectedProduct by remember { mutableStateOf<Product?>(null) }
 
     LaunchedEffect(Unit) {
         try {
@@ -377,7 +457,7 @@ fun CreateMeetingSubScreen(
             }
         } else {
             products = emptyList()
-            selectedProducts = emptySet()
+            selectedProduct = null
         }
     }
 
@@ -470,6 +550,17 @@ fun CreateMeetingSubScreen(
                 }
             }
 
+            if (status == "successful") {
+                OutlinedTextField(
+                    value = custCnic,
+                    onValueChange = { input -> if (input.length <= 13 && input.all { it.isDigit() }) custCnic = input },
+                    label = { Text("Customer CNIC * (13 digits)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            }
+
             if (status == "follow_up") {
                 OutlinedButton(
                     onClick = { showDateTimePicker = true },
@@ -482,104 +573,110 @@ fun CreateMeetingSubScreen(
                 }
             }
 
-            if (status == "successful") {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text("Take Order (Attach Products):", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            // Single-select RadioButton Product Selection
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("Product Selection:", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
 
-                var industryExpanded by remember { mutableStateOf(false) }
-                ExposedDropdownMenuBox(
+            var industryExpanded by remember { mutableStateOf(false) }
+            ExposedDropdownMenuBox(
+                expanded = industryExpanded,
+                onExpandedChange = { industryExpanded = !industryExpanded },
+            ) {
+                OutlinedTextField(
+                    value = selectedIndustry?.name ?: "Select Industry...",
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Industry *") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = industryExpanded) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .menuAnchor(),
+                )
+                ExposedDropdownMenu(
                     expanded = industryExpanded,
-                    onExpandedChange = { industryExpanded = !industryExpanded },
+                    onDismissRequest = { industryExpanded = false },
+                ) {
+                    industries.forEach { ind ->
+                        DropdownMenuItem(
+                            text = { Text(ind.name) },
+                            onClick = {
+                                selectedIndustry = ind
+                                selectedProduct = null
+                                industryExpanded = false
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (selectedIndustry != null) {
+                var productDropdownExpanded by remember { mutableStateOf(false) }
+
+                ExposedDropdownMenuBox(
+                    expanded = productDropdownExpanded,
+                    onExpandedChange = { productDropdownExpanded = !productDropdownExpanded },
                 ) {
                     OutlinedTextField(
-                        value = selectedIndustry?.name ?: "Select Industry...",
+                        value = selectedProduct?.name ?: "Select Product...",
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Industry *") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = industryExpanded) },
+                        label = { Text("Product (${selectedIndustry?.name}) *") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = productDropdownExpanded) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .menuAnchor(),
                     )
+
                     ExposedDropdownMenu(
-                        expanded = industryExpanded,
-                        onDismissRequest = { industryExpanded = false },
-                    ) {
-                        industries.forEach { ind ->
-                            DropdownMenuItem(
-                                text = { Text(ind.name) },
-                                onClick = {
-                                    selectedIndustry = ind
-                                    selectedProducts = emptySet()
-                                    industryExpanded = false
-                                },
-                            )
-                        }
-                    }
-                }
-
-                if (selectedIndustry != null) {
-                    var productDropdownExpanded by remember { mutableStateOf(false) }
-
-                    ExposedDropdownMenuBox(
                         expanded = productDropdownExpanded,
-                        onExpandedChange = { productDropdownExpanded = !productDropdownExpanded },
+                        onDismissRequest = { productDropdownExpanded = false },
                     ) {
-                        OutlinedTextField(
-                            value = if (selectedProducts.isEmpty()) "Select Products..." else "${selectedProducts.size} Product(s) Selected",
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("Products (${selectedIndustry?.name}) *") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = productDropdownExpanded) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .menuAnchor(),
-                        )
-
-                        ExposedDropdownMenu(
-                            expanded = productDropdownExpanded,
-                            onDismissRequest = { productDropdownExpanded = false },
-                        ) {
-                            if (products.isEmpty()) {
+                        if (products.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("No products available for this industry") },
+                                onClick = { productDropdownExpanded = false },
+                            )
+                        } else {
+                            products.forEach { prod ->
+                                val isSelected = selectedProduct == prod
                                 DropdownMenuItem(
-                                    text = { Text("No products available for this industry") },
-                                    onClick = { productDropdownExpanded = false },
-                                )
-                            } else {
-                                products.forEach { prod ->
-                                    val isSelected = selectedProducts.contains(prod)
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                Checkbox(
-                                                    checked = isSelected,
-                                                    onCheckedChange = null,
-                                                )
-                                                Column {
-                                                    Text(prod.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                                    if (!prod.description.isNullOrBlank()) {
-                                                        Text(prod.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    }
+                                    text = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            RadioButton(
+                                                selected = isSelected,
+                                                onClick = null,
+                                            )
+                                            Column {
+                                                Text(prod.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                if (!prod.description.isNullOrBlank()) {
+                                                    Text(prod.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 }
                                             }
-                                        },
-                                        onClick = {
-                                            selectedProducts = if (isSelected) {
-                                                selectedProducts - prod
-                                            } else {
-                                                selectedProducts + prod
-                                            }
-                                        },
-                                    )
-                                }
+                                        }
+                                    },
+                                    onClick = {
+                                        selectedProduct = prod
+                                        productDropdownExpanded = false
+                                    },
+                                )
                             }
                         }
                     }
                 }
             }
+
+            // Amount field for ALL status cases
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { input -> amountText = input.filter { it.isDigit() } },
+                label = { Text("Amount (Rs.) *") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
 
             Spacer(modifier = Modifier.height(4.dp))
             OutlinedTextField(
@@ -598,12 +695,20 @@ fun CreateMeetingSubScreen(
                         notifier.error("CreateMeeting", "validation", AppError.BACKEND_ERROR, Exception("Customer name and cell number are required"))
                         return@Button
                     }
-                    if (status == "follow_up" && followUpTimeIso.isBlank()) {
-                        notifier.error("CreateMeeting", "validation", AppError.BACKEND_ERROR, Exception("Follow-up date and time are required"))
+                    if (status == "successful" && custCnic.isBlank()) {
+                        notifier.error("CreateMeeting", "validation", AppError.BACKEND_ERROR, Exception("CNIC is required for successful meetings"))
                         return@Button
                     }
-                    if (status == "successful" && selectedProducts.isEmpty()) {
-                        notifier.error("CreateMeeting", "validation", AppError.BACKEND_ERROR, Exception("Please select at least one product for a successful order meeting"))
+                    if (selectedProduct == null) {
+                        notifier.error("CreateMeeting", "validation", AppError.BACKEND_ERROR, Exception("Please select a product"))
+                        return@Button
+                    }
+                    if (amountText.isBlank()) {
+                        notifier.error("CreateMeeting", "validation", AppError.BACKEND_ERROR, Exception("Amount is required"))
+                        return@Button
+                    }
+                    if (status == "follow_up" && followUpTimeIso.isBlank()) {
+                        notifier.error("CreateMeeting", "validation", AppError.BACKEND_ERROR, Exception("Follow-up date and time are required"))
                         return@Button
                     }
                     if (currentUser == null) {
@@ -611,27 +716,64 @@ fun CreateMeetingSubScreen(
                         return@Button
                     }
 
+                    // Enforce location capture
+                    if (!locationService.hasLocationPermission()) {
+                        notifier.error("CreateMeeting", "location", AppError.BACKEND_ERROR, Exception("Location permission required to save meeting."))
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            ),
+                        )
+                        return@Button
+                    }
+
+                    if (!locationService.isGpsEnabled()) {
+                        notifier.error("CreateMeeting", "location", AppError.BACKEND_ERROR, Exception("GPS / Location services required to save meeting."))
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        } catch (_: Exception) {}
+                        return@Button
+                    }
+
                     scope.launch {
                         isCreating = true
                         try {
-                            val itemsPayload = if (status == "successful") {
-                                selectedProducts.map { OrderItemPayload(productId = it.id) }
-                            } else null
+                            val locationDetails = locationService.getCurrentLocation()
+                            if (locationDetails == null) {
+                                notifier.error("CreateMeeting", "location", AppError.BACKEND_ERROR, Exception("Unable to capture location. Please ensure GPS is active and try again."))
+                                return@launch
+                            }
+
+                            val itemsPayload = listOf(OrderItemPayload(productId = selectedProduct!!.id))
 
                             repository.createMeeting(
                                 MeetingCreateRequest(
+                                    requestId = clientRequestId,
                                     name = custName,
                                     businessName = custBusiness.ifBlank { null },
                                     address = custAddress.ifBlank { null },
                                     cellNumber = custCell.ifBlank { null },
+                                    cnic = custCnic.ifBlank { null },
                                     executiveId = currentUser.id,
                                     status = status,
                                     followUpTime = if (status == "follow_up") followUpTimeIso else null,
                                     feedback = feedback.ifBlank { null },
+                                    product = selectedProduct!!.name,
+                                    amount = amountText.toIntOrNull() ?: 0,
+                                    latitude = locationDetails.latitude,
+                                    longitude = locationDetails.longitude,
                                     items = itemsPayload,
                                 ),
                             )
                             onMeetingCreated()
+                        } catch (e: ApiException) {
+                            if (e.statusCode == 409) {
+                                notifier.info("Meeting already has been created")
+                                onMeetingCreated()
+                            } else {
+                                notifier.error("CreateMeeting", "createMeeting", AppError.BACKEND_ERROR, e)
+                            }
                         } catch (e: Exception) {
                             notifier.error("CreateMeeting", "createMeeting", AppError.BACKEND_ERROR, e)
                         } finally {
@@ -648,7 +790,10 @@ fun CreateMeetingSubScreen(
                 if (isCreating) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp))
                 } else {
-                    Text("Save Meeting & Order", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = if (status == "successful") "Save Meeting & Order" else "Save Meeting",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 }
             }
 
@@ -678,13 +823,21 @@ fun EditMeetingSubScreen(
     onBack: () -> Unit,
     onUpdated: () -> Unit,
 ) {
+    val context = LocalContext.current
     val notifier = LocalAppNotifier.current
     val scope = rememberCoroutineScope()
+    val locationService = remember { LocationService(context) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { _ -> }
 
     var custName by remember { mutableStateOf(customer?.name ?: "") }
     var custBusiness by remember { mutableStateOf(customer?.businessName ?: "") }
     var custCell by remember { mutableStateOf(customer?.cellNumber ?: "") }
     var custAddress by remember { mutableStateOf(customer?.address ?: "") }
+    var custCnic by remember { mutableStateOf(customer?.cnic ?: "") }
+    var amountText by remember { mutableStateOf(meeting.amount?.toString() ?: "") }
 
     val availableStatuses = remember(meeting.status) {
         listOf("successful", "follow_up", "rejected").filter { it != meeting.status }
@@ -701,7 +854,7 @@ fun EditMeetingSubScreen(
     var selectedIndustry by remember { mutableStateOf<Industry?>(null) }
     var productSearchQuery by remember { mutableStateOf("") }
     var products by remember { mutableStateOf<List<Product>>(emptyList()) }
-    var selectedProducts by remember { mutableStateOf<Set<Product>>(emptySet()) }
+    var selectedProduct by remember { mutableStateOf<Product?>(null) }
 
     LaunchedEffect(Unit) {
         try {
@@ -720,7 +873,7 @@ fun EditMeetingSubScreen(
             }
         } else {
             products = emptyList()
-            selectedProducts = emptySet()
+            selectedProduct = null
         }
     }
 
@@ -812,6 +965,17 @@ fun EditMeetingSubScreen(
                 }
             }
 
+            if (status == "successful") {
+                OutlinedTextField(
+                    value = custCnic,
+                    onValueChange = { input -> if (input.length <= 13 && input.all { it.isDigit() }) custCnic = input },
+                    label = { Text("Customer CNIC * (13 digits)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            }
+
             if (status == "follow_up") {
                 OutlinedButton(
                     onClick = { showDateTimePicker = true },
@@ -824,104 +988,109 @@ fun EditMeetingSubScreen(
                 }
             }
 
-            if (status == "successful") {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text("Attach / Replace Order Products:", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            // Single-select RadioButton Product Selection
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("Product Selection:", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
 
-                var industryExpanded by remember { mutableStateOf(false) }
-                ExposedDropdownMenuBox(
+            var industryExpanded by remember { mutableStateOf(false) }
+            ExposedDropdownMenuBox(
+                expanded = industryExpanded,
+                onExpandedChange = { industryExpanded = !industryExpanded },
+            ) {
+                OutlinedTextField(
+                    value = selectedIndustry?.name ?: "Select Industry...",
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Industry *") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = industryExpanded) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .menuAnchor(),
+                )
+                ExposedDropdownMenu(
                     expanded = industryExpanded,
-                    onExpandedChange = { industryExpanded = !industryExpanded },
+                    onDismissRequest = { industryExpanded = false },
+                ) {
+                    industries.forEach { ind ->
+                        DropdownMenuItem(
+                            text = { Text(ind.name) },
+                            onClick = {
+                                selectedIndustry = ind
+                                selectedProduct = null
+                                industryExpanded = false
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (selectedIndustry != null) {
+                var productDropdownExpanded by remember { mutableStateOf(false) }
+
+                ExposedDropdownMenuBox(
+                    expanded = productDropdownExpanded,
+                    onExpandedChange = { productDropdownExpanded = !productDropdownExpanded },
                 ) {
                     OutlinedTextField(
-                        value = selectedIndustry?.name ?: "Select Industry...",
+                        value = selectedProduct?.name ?: meeting.product ?: "Select Product...",
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Industry *") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = industryExpanded) },
+                        label = { Text("Product (${selectedIndustry?.name}) *") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = productDropdownExpanded) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .menuAnchor(),
                     )
+
                     ExposedDropdownMenu(
-                        expanded = industryExpanded,
-                        onDismissRequest = { industryExpanded = false },
-                    ) {
-                        industries.forEach { ind ->
-                            DropdownMenuItem(
-                                text = { Text(ind.name) },
-                                onClick = {
-                                    selectedIndustry = ind
-                                    selectedProducts = emptySet()
-                                    industryExpanded = false
-                                },
-                            )
-                        }
-                    }
-                }
-
-                if (selectedIndustry != null) {
-                    var productDropdownExpanded by remember { mutableStateOf(false) }
-
-                    ExposedDropdownMenuBox(
                         expanded = productDropdownExpanded,
-                        onExpandedChange = { productDropdownExpanded = !productDropdownExpanded },
+                        onDismissRequest = { productDropdownExpanded = false },
                     ) {
-                        OutlinedTextField(
-                            value = if (selectedProducts.isEmpty()) "Select Products..." else "${selectedProducts.size} Product(s) Selected",
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("Products (${selectedIndustry?.name}) *") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = productDropdownExpanded) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .menuAnchor(),
-                        )
-
-                        ExposedDropdownMenu(
-                            expanded = productDropdownExpanded,
-                            onDismissRequest = { productDropdownExpanded = false },
-                        ) {
-                            if (products.isEmpty()) {
+                        if (products.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("No products available for this industry") },
+                                onClick = { productDropdownExpanded = false },
+                            )
+                        } else {
+                            products.forEach { prod ->
+                                val isSelected = selectedProduct == prod
                                 DropdownMenuItem(
-                                    text = { Text("No products available for this industry") },
-                                    onClick = { productDropdownExpanded = false },
-                                )
-                            } else {
-                                products.forEach { prod ->
-                                    val isSelected = selectedProducts.contains(prod)
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                Checkbox(
-                                                    checked = isSelected,
-                                                    onCheckedChange = null,
-                                                )
-                                                Column {
-                                                    Text(prod.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                                    if (!prod.description.isNullOrBlank()) {
-                                                        Text(prod.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    }
+                                    text = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            RadioButton(
+                                                selected = isSelected,
+                                                onClick = null,
+                                            )
+                                            Column {
+                                                Text(prod.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                if (!prod.description.isNullOrBlank()) {
+                                                    Text(prod.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 }
                                             }
-                                        },
-                                        onClick = {
-                                            selectedProducts = if (isSelected) {
-                                                selectedProducts - prod
-                                            } else {
-                                                selectedProducts + prod
-                                            }
-                                        },
-                                    )
-                                }
+                                        }
+                                    },
+                                    onClick = {
+                                        selectedProduct = prod
+                                        productDropdownExpanded = false
+                                    },
+                                )
                             }
                         }
                     }
                 }
             }
+
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { input -> amountText = input.filter { it.isDigit() } },
+                label = { Text("Amount (Rs.) *") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
 
             OutlinedTextField(
                 value = feedbackText,
@@ -939,8 +1108,32 @@ fun EditMeetingSubScreen(
                         notifier.error("EditMeeting", "validation", AppError.BACKEND_ERROR, Exception("Customer name and cell number are required"))
                         return@Button
                     }
+                    if (status == "successful" && custCnic.isBlank()) {
+                        notifier.error("EditMeeting", "validation", AppError.BACKEND_ERROR, Exception("CNIC is required for successful meetings"))
+                        return@Button
+                    }
                     if (status == "follow_up" && followUpTimeIso.isBlank()) {
                         notifier.error("EditMeeting", "validation", AppError.BACKEND_ERROR, Exception("Follow-up date and time are required"))
+                        return@Button
+                    }
+
+                    // Enforce location capture
+                    if (!locationService.hasLocationPermission()) {
+                        notifier.error("EditMeeting", "location", AppError.BACKEND_ERROR, Exception("Location permission required to save meeting."))
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            ),
+                        )
+                        return@Button
+                    }
+
+                    if (!locationService.isGpsEnabled()) {
+                        notifier.error("EditMeeting", "location", AppError.BACKEND_ERROR, Exception("GPS / Location services required to save meeting."))
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        } catch (_: Exception) {}
                         return@Button
                     }
 
@@ -949,6 +1142,12 @@ fun EditMeetingSubScreen(
                     scope.launch {
                         isSaving = true
                         try {
+                            val locationDetails = locationService.getCurrentLocation()
+                            if (locationDetails == null) {
+                                notifier.error("EditMeeting", "location", AppError.BACKEND_ERROR, Exception("Unable to capture location. Please ensure GPS is active and try again."))
+                                return@launch
+                            }
+
                             if (customer != null) {
                                 repository.updateCustomer(
                                     id = customer.id,
@@ -957,13 +1156,13 @@ fun EditMeetingSubScreen(
                                         businessName = custBusiness.ifBlank { null },
                                         cellNumber = custCell.ifBlank { null },
                                         address = custAddress.ifBlank { null },
+                                        cnic = custCnic.ifBlank { null },
                                     ),
                                 )
                             }
 
-                            val itemsPayload = if (status == "successful" && selectedProducts.isNotEmpty()) {
-                                selectedProducts.map { OrderItemPayload(productId = it.id) }
-                            } else null
+                            val itemsPayload = if (selectedProduct != null) listOf(OrderItemPayload(productId = selectedProduct!!.id)) else null
+                            val prodName = selectedProduct?.name ?: meeting.product
 
                             repository.updateMeeting(
                                 id = meeting.id,
@@ -971,8 +1170,13 @@ fun EditMeetingSubScreen(
                                     customerId = meeting.customerId,
                                     executiveId = execId,
                                     status = status,
+                                    cnic = custCnic.ifBlank { null },
                                     followUpTime = if (status == "follow_up") followUpTimeIso else null,
                                     feedback = feedbackText.ifBlank { null },
+                                    product = prodName,
+                                    amount = amountText.toIntOrNull() ?: 0,
+                                    latitude = locationDetails.latitude,
+                                    longitude = locationDetails.longitude,
                                     items = itemsPayload,
                                 ),
                             )
@@ -993,7 +1197,10 @@ fun EditMeetingSubScreen(
                 if (isSaving) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp))
                 } else {
-                    Text("Save Changes", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = if (status == "successful") "Save Meeting & Order" else "Save Meeting",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 }
             }
 
@@ -1014,5 +1221,38 @@ fun EditMeetingSubScreen(
 }
 
 private fun formatHumanDateTime(isoString: String): String {
-    return PakistanTime.formatDateTime(isoString)
+    return try {
+        val normalized = isoString.trim().replace(" ", "T")
+        if (normalized.contains("T")) {
+            val parts = normalized.split("T")
+            val dateComps = parts[0].split("-")
+            val timeComps = if (parts.size > 1) parts[1].take(8).split(":") else emptyList()
+
+            if (dateComps.size == 3) {
+                val year = dateComps[0].toIntOrNull() ?: 2026
+                val month = (dateComps[1].toIntOrNull() ?: 1) - 1
+                val day = dateComps[2].toIntOrNull() ?: 1
+                val hour = if (timeComps.size >= 1) timeComps[0].toIntOrNull() ?: 0 else 0
+                val minute = if (timeComps.size >= 2) timeComps[1].toIntOrNull() ?: 0 else 0
+
+                val monthNames = arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+                val mStr = monthNames.getOrElse(month) { "Jan" }
+                val amPm = if (hour >= 12) "PM" else "AM"
+                val hour12 = when {
+                    hour == 0 -> 12
+                    hour > 12 -> hour - 12
+                    else -> hour
+                }
+                val minStr = if (minute < 10) "0$minute" else "$minute"
+
+                "$mStr $day, $year • $hour12:$minStr $amPm"
+            } else {
+                isoString
+            }
+        } else {
+            isoString
+        }
+    } catch (_: Exception) {
+        isoString
+    }
 }

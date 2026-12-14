@@ -56,6 +56,26 @@ class AuthRepository(
         return response.body()
     }
 
+    suspend fun getMyOffice(): OfficeResponse? {
+        val token = tokenStore.getValidToken() ?: return null
+        val response = api.getMyOffice(authorization = "Bearer $token")
+        if (!response.isSuccessful) return null
+        return response.body()
+    }
+
+    suspend fun updateUserPassword(userId: Int, password: String): UserResponse {
+        val token = tokenStore.getValidToken() ?: throw Exception("Unauthorized")
+        val response = api.updateUserPassword(
+            authorization = "Bearer $token",
+            userId = userId,
+            request = UserPasswordUpdateRequest(password = password),
+        )
+        if (!response.isSuccessful) {
+            throw ApiException(response.code(), extractApiMessage(response.errorBody()?.string()))
+        }
+        return response.body() ?: throw Exception("Failed to update password")
+    }
+
     suspend fun markAttendance(): Boolean {
         val token = tokenStore.getValidToken() ?: return false
         val response = api.markAttendance(authorization = "Bearer $token")
@@ -116,9 +136,18 @@ class AuthRepository(
         return response.body() ?: emptyList()
     }
 
-    suspend fun getOrders(customerName: String? = null): List<Order> {
+    suspend fun getOrders(customerName: String? = null, executiveId: Int? = null): List<Order> {
         val token = tokenStore.getValidToken() ?: throw Exception("Unauthorized")
-        val response = api.getOrders(authorization = "Bearer $token", customerName = customerName)
+        val response = api.getOrders(authorization = "Bearer $token", customerName = customerName, executiveId = executiveId)
+        if (!response.isSuccessful) {
+            throw ApiException(response.code(), extractApiMessage(response.errorBody()?.string()))
+        }
+        return response.body() ?: emptyList()
+    }
+
+    suspend fun getOrdersByDate(date: String, executiveId: Int? = null): List<Order> {
+        val token = tokenStore.getValidToken() ?: throw Exception("Unauthorized")
+        val response = api.getOrdersByDate(authorization = "Bearer $token", date = date, executiveId = executiveId)
         if (!response.isSuccessful) {
             throw ApiException(response.code(), extractApiMessage(response.errorBody()?.string()))
         }
@@ -168,9 +197,27 @@ class AuthRepository(
         return response.body() ?: throw Exception("Failed to create order item")
     }
 
-    suspend fun getMeetings(customerName: String? = null): List<Meeting> {
+    suspend fun getMeetings(customerName: String? = null, executiveId: Int? = null): List<Meeting> {
         val token = tokenStore.getValidToken() ?: throw Exception("Unauthorized")
-        val response = api.getMeetings(authorization = "Bearer $token", customerName = customerName)
+        val response = api.getMeetings(authorization = "Bearer $token", customerName = customerName, executiveId = executiveId)
+        if (!response.isSuccessful) {
+            throw ApiException(response.code(), extractApiMessage(response.errorBody()?.string()))
+        }
+        return response.body() ?: emptyList()
+    }
+
+    suspend fun getMeetingsByDate(date: String, executiveId: Int? = null): List<Meeting> {
+        val token = tokenStore.getValidToken() ?: throw Exception("Unauthorized")
+        val response = api.getMeetingsByDate(authorization = "Bearer $token", date = date, executiveId = executiveId)
+        if (!response.isSuccessful) {
+            throw ApiException(response.code(), extractApiMessage(response.errorBody()?.string()))
+        }
+        return response.body() ?: emptyList()
+    }
+
+    suspend fun getCustomerMeetingHistory(customerId: Int): List<Meeting> {
+        val token = tokenStore.getValidToken() ?: throw Exception("Unauthorized")
+        val response = api.getCustomerMeetingHistory(authorization = "Bearer $token", customerId = customerId)
         if (!response.isSuccessful) {
             throw ApiException(response.code(), extractApiMessage(response.errorBody()?.string()))
         }

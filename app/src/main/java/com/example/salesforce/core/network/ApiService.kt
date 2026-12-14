@@ -33,6 +33,20 @@ interface ApiService {
         @Path("user_id") userId: Int,
     ): Response<UserActivityResponse>
 
+    @GET("api/v1/offices/me")
+    suspend fun getMyOffice(
+        @Header("Authorization") authorization: String,
+        @Header("X-API-Key") apiKey: String = DEFAULT_API_KEY,
+    ): Response<OfficeResponse>
+
+    @PATCH("api/v1/users/{user_id}")
+    suspend fun updateUserPassword(
+        @Header("Authorization") authorization: String,
+        @Header("X-API-Key") apiKey: String = DEFAULT_API_KEY,
+        @Path("user_id") userId: Int,
+        @Body request: UserPasswordUpdateRequest,
+    ): Response<UserResponse>
+
     @POST("api/v1/attendance/me")
     suspend fun markAttendance(
         @Header("Authorization") authorization: String,
@@ -44,8 +58,8 @@ interface ApiService {
     suspend fun getIndustries(
         @Header("Authorization") authorization: String,
         @Header("X-API-Key") apiKey: String = DEFAULT_API_KEY,
-        @Query("offset") offset: Int = 0,
-        @Query("limit") limit: Int = 50,
+        @Query("offset") offset: Int? = null,
+        @Query("limit") limit: Int? = null,
     ): Response<List<Industry>>
 
     @GET("api/v1/product-types")
@@ -53,8 +67,8 @@ interface ApiService {
         @Header("Authorization") authorization: String,
         @Header("X-API-Key") apiKey: String = DEFAULT_API_KEY,
         @Query("industry_id") industryId: Int? = null,
-        @Query("offset") offset: Int = 0,
-        @Query("limit") limit: Int = 50,
+        @Query("offset") offset: Int? = null,
+        @Query("limit") limit: Int? = null,
     ): Response<List<ProductType>>
 
     // Customers
@@ -63,8 +77,8 @@ interface ApiService {
         @Header("Authorization") authorization: String,
         @Header("X-API-Key") apiKey: String = DEFAULT_API_KEY,
         @Query("search") search: String? = null,
-        @Query("offset") offset: Int = 0,
-        @Query("limit") limit: Int = 50,
+        @Query("offset") offset: Int? = null,
+        @Query("limit") limit: Int? = null,
     ): Response<List<Customer>>
 
     @POST("api/v1/customers")
@@ -96,8 +110,8 @@ interface ApiService {
         @Header("X-API-Key") apiKey: String = DEFAULT_API_KEY,
         @Query("industry_id") industryId: Int? = null,
         @Query("search") search: String? = null,
-        @Query("offset") offset: Int = 0,
-        @Query("limit") limit: Int = 50,
+        @Query("offset") offset: Int? = null,
+        @Query("limit") limit: Int? = null,
     ): Response<List<Product>>
 
     // Orders
@@ -106,8 +120,19 @@ interface ApiService {
         @Header("Authorization") authorization: String,
         @Header("X-API-Key") apiKey: String = DEFAULT_API_KEY,
         @Query("customer_name") customerName: String? = null,
-        @Query("offset") offset: Int = 0,
-        @Query("limit") limit: Int = 50,
+        @Query("executive_id") executiveId: Int? = null,
+        @Query("offset") offset: Int? = null,
+        @Query("limit") limit: Int? = null,
+    ): Response<List<Order>>
+
+    @GET("api/v1/orders/date/{date}")
+    suspend fun getOrdersByDate(
+        @Header("Authorization") authorization: String,
+        @Header("X-API-Key") apiKey: String = DEFAULT_API_KEY,
+        @Path("date") date: String,
+        @Query("executive_id") executiveId: Int? = null,
+        @Query("offset") offset: Int? = null,
+        @Query("limit") limit: Int? = null,
     ): Response<List<Order>>
 
     @GET("api/v1/orders/{order_id}")
@@ -153,8 +178,26 @@ interface ApiService {
         @Header("Authorization") authorization: String,
         @Header("X-API-Key") apiKey: String = DEFAULT_API_KEY,
         @Query("customer_name") customerName: String? = null,
-        @Query("offset") offset: Int = 0,
-        @Query("limit") limit: Int = 50,
+        @Query("executive_id") executiveId: Int? = null,
+        @Query("offset") offset: Int? = null,
+        @Query("limit") limit: Int? = null,
+    ): Response<List<Meeting>>
+
+    @GET("api/v1/meetings/date/{date}")
+    suspend fun getMeetingsByDate(
+        @Header("Authorization") authorization: String,
+        @Header("X-API-Key") apiKey: String = DEFAULT_API_KEY,
+        @Path("date") date: String,
+        @Query("executive_id") executiveId: Int? = null,
+        @Query("offset") offset: Int? = null,
+        @Query("limit") limit: Int? = null,
+    ): Response<List<Meeting>>
+
+    @GET("api/v1/meetings/history")
+    suspend fun getCustomerMeetingHistory(
+        @Header("Authorization") authorization: String,
+        @Header("X-API-Key") apiKey: String = DEFAULT_API_KEY,
+        @Query("customer_id") customerId: Int,
     ): Response<List<Meeting>>
 
     @POST("api/v1/meetings")
@@ -178,8 +221,25 @@ interface ApiService {
 }
 
 @Serializable
+data class OfficeResponse(
+    val id: Int? = null,
+    val name: String? = null,
+    val address: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val radius: Double? = 150.0,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
+)
+
+@Serializable
 data class LoginRequest(
     val cnic: String,
+    val password: String,
+)
+
+@Serializable
+data class UserPasswordUpdateRequest(
     val password: String,
 )
 
@@ -242,6 +302,28 @@ data class UserResponse(
     @SerialName("manager_name")
     val managerName: String? = null,
 
+    @SerialName("monthly_orders_target")
+    val monthlyOrdersTarget: Int? = null,
+
+    @SerialName("daily_orders_target")
+    val dailyOrdersTarget: Int? = null,
+
+    @SerialName("monthly_meetings_target")
+    val monthlyMeetingsTarget: Int? = null,
+
+    @SerialName("daily_meetings_target")
+    val dailyMeetingsTarget: Int? = null,
+
+    @SerialName("upcoming_followups")
+    val upcomingFollowups: Int? = null,
+
+    @SerialName("expired_followups")
+    val expiredFollowups: Int? = null,
+
+    @SerialName("todays_followups")
+    val todaysFollowups: Int? = null,
+
+    // Legacy fallback target fields
     @SerialName("monthly_targets")
     val monthlyTargets: Int? = null,
 
@@ -311,6 +393,7 @@ data class Customer(
     @SerialName("business_name") val businessName: String? = null,
     val address: String? = null,
     @SerialName("cell_number") val cellNumber: String? = null,
+    val cnic: String? = null,
 )
 
 @Serializable
@@ -319,6 +402,7 @@ data class CustomerCreateRequest(
     @SerialName("business_name") val businessName: String? = null,
     val address: String? = null,
     @SerialName("cell_number") val cellNumber: String? = null,
+    val cnic: String? = null,
 )
 
 @Serializable
@@ -334,6 +418,7 @@ data class Order(
     val id: Int,
     @SerialName("agent_id") val agentId: Int,
     @SerialName("customer_id") val customerId: Int,
+    val amount: Int? = 0,
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String? = null,
 )
@@ -347,6 +432,8 @@ data class OrderDetails(
     @SerialName("business_name") val businessName: String? = null,
     val address: String? = null,
     @SerialName("cell_number") val cellNumber: String? = null,
+    val cnic: String? = null,
+    val amount: Int? = 0,
     val customer: OrderDetailCustomer? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
@@ -366,6 +453,7 @@ data class OrderDetailCustomer(
     @SerialName("business_name") val businessName: String? = null,
     val address: String? = null,
     @SerialName("cell_number") val cellNumber: String? = null,
+    val cnic: String? = null,
 )
 
 @Serializable
@@ -402,6 +490,8 @@ data class OrderCreateRequest(
     @SerialName("business_name") val businessName: String? = null,
     val address: String? = null,
     @SerialName("cell_number") val cellNumber: String? = null,
+    val cnic: String? = null,
+    val amount: Int? = 0,
     val items: List<OrderItemPayload>,
 )
 
@@ -421,11 +511,17 @@ data class OrderItemCreateRequest(
 @Serializable
 data class Meeting(
     val id: Int,
+    @SerialName("request_id") val requestId: String? = null,
     @SerialName("customer_id") val customerId: Int,
     @SerialName("executive_id") val executiveId: Int,
     val status: String,
     @SerialName("follow_up_time") val followUpTime: String? = null,
     val feedback: String? = null,
+    val amount: Int? = 0,
+    val product: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    @SerialName("is_followed_up") val isFollowedUp: Boolean? = false,
     @SerialName("order_id") val orderId: Int? = null,
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String? = null,
@@ -433,14 +529,20 @@ data class Meeting(
 
 @Serializable
 data class MeetingCreateRequest(
+    @SerialName("request_id") val requestId: String? = null,
     @SerialName("customer_id") val customerId: Int? = null,
     val name: String? = null,
     @SerialName("business_name") val businessName: String? = null,
     val address: String? = null,
     @SerialName("cell_number") val cellNumber: String? = null,
+    val cnic: String? = null,
     @SerialName("executive_id") val executiveId: Int,
     val status: String, // "rejected", "follow_up", "successful"
     @SerialName("follow_up_time") val followUpTime: String? = null,
     val feedback: String? = null,
+    val amount: Int? = null,
+    val product: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
     val items: List<OrderItemPayload>? = null,
 )

@@ -1,19 +1,16 @@
-
 package com.example.salesforce.core.network
 
 import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
-import okhttp3.MediaType.Companion.toMediaType
+import java.util.concurrent.TimeUnit
 
 object ApiClient {
 
-    // Replace this with your actual backend host.
-    // Keep the trailing slash.
     private const val BASE_URL = "https://52.64.71.168/"
-    //private const val BASE_URL = "http://192.168.18.195:8000/"
-
+     //private const val BASE_URL = "http://192.168.18.195:8000/"
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -21,6 +18,10 @@ object ApiClient {
     }
 
     private val okHttpClient = OkHttpClient.Builder()
+        .connectTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     val service: ApiService by lazy {
@@ -29,8 +30,8 @@ object ApiClient {
             .client(okHttpClient)
             .addConverterFactory(
                 json.asConverterFactory(
-                    "application/json".toMediaType()
-                )
+                    "application/json".toMediaType(),
+                ),
             )
             .build()
             .create(ApiService::class.java)

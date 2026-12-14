@@ -65,7 +65,7 @@ fun SplashScreen() {
             Spacer(modifier = Modifier.height(24.dp))
 
             Text(
-                text = "SalesForce",
+                text = "MySalesForce",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,

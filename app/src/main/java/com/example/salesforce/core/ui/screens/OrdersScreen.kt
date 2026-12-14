@@ -22,20 +22,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,21 +50,20 @@ import com.example.salesforce.core.errors.AppError
 import com.example.salesforce.core.network.AuthRepository
 import com.example.salesforce.core.network.Customer
 import com.example.salesforce.core.network.CustomerCreateRequest
-import com.example.salesforce.core.network.Industry
 import com.example.salesforce.core.network.Order
-import com.example.salesforce.core.network.OrderCreateRequest
 import com.example.salesforce.core.network.OrderDetails
-import com.example.salesforce.core.network.OrderItemPayload
 import com.example.salesforce.core.network.Product
-import com.example.salesforce.core.ui.PakistanTime
-import com.example.salesforce.core.ui.components.MonthYearPickerHeader
+import com.example.salesforce.core.network.UserResponse
+import com.example.salesforce.core.ui.components.DatePickerHeader
+import com.example.salesforce.core.ui.components.formatOrdinalDate
+import com.example.salesforce.core.ui.components.getTodayIsoDate
 import com.example.salesforce.core.ui.notifications.LocalAppNotifier
 import kotlinx.coroutines.launch
-import java.util.Calendar
 
 @Composable
 fun OrdersScreen(
     repository: AuthRepository,
+    currentUser: UserResponse? = null,
     onBack: () -> Unit,
 ) {
     val notifier = LocalAppNotifier.current
@@ -81,17 +75,22 @@ fun OrdersScreen(
     var selectedOrderForDetails by remember { mutableStateOf<Order?>(null) }
     var customerToEdit by remember { mutableStateOf<Customer?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedDateIso by remember { mutableStateOf(getTodayIsoDate()) }
 
-    val currentCal = Calendar.getInstance(PakistanTime.timeZone)
-    var selectedYear by remember { mutableStateOf(currentCal.get(Calendar.YEAR)) }
-    var selectedMonth by remember { mutableStateOf(currentCal.get(Calendar.MONTH) + 1) }
-
-    fun loadData(query: String? = null) {
+    fun loadData(query: String? = null, dateIso: String = selectedDateIso) {
         scope.launch {
             isLoading = true
             try {
-                orders = repository.getOrders(customerName = query?.ifBlank { null })
+                val dateOrders = repository.getOrdersByDate(date = dateIso, executiveId = currentUser?.id)
                 customers = repository.getCustomers()
+                orders = if (query.isNullOrBlank()) {
+                    dateOrders
+                } else {
+                    dateOrders.filter { ord ->
+                        val customer = customers.find { c -> c.id == ord.customerId }
+                        customer?.name?.contains(query, ignoreCase = true) == true
+                    }
+                }
             } catch (e: Exception) {
                 notifier.error("OrdersScreen", "loadData", AppError.BACKEND_ERROR, e)
             } finally {
@@ -100,8 +99,8 @@ fun OrdersScreen(
         }
     }
 
-    LaunchedEffect(searchQuery) {
-        loadData(searchQuery)
+    LaunchedEffect(searchQuery, selectedDateIso) {
+        loadData(searchQuery, selectedDateIso)
     }
 
     if (selectedOrderForDetails != null) {
@@ -118,29 +117,10 @@ fun OrdersScreen(
             onBack = { customerToEdit = null },
             onUpdated = {
                 customerToEdit = null
-                loadData(searchQuery)
+                loadData(searchQuery, selectedDateIso)
             },
         )
     } else {
-        // Filter by updated_at (falling back to created_at) for month/year counts
-        val filteredOrders = orders
-            .filter { order ->
-                val timeToCheck = order.updatedAt ?: order.createdAt
-                try {
-                    val parts = timeToCheck.split("T")[0].split("-")
-                    if (parts.size >= 2) {
-                        val y = parts[0].toIntOrNull()
-                        val m = parts[1].toIntOrNull()
-                        y == selectedYear && m == selectedMonth
-                    } else {
-                        true
-                    }
-                } catch (_: Exception) {
-                    true
-                }
-            }
-            .sortedByDescending { it.id }
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -185,12 +165,10 @@ fun OrdersScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            MonthYearPickerHeader(
-                selectedYear = selectedYear,
-                selectedMonth = selectedMonth,
-                onYearMonthChanged = { y, m ->
-                    selectedYear = y
-                    selectedMonth = m
+            DatePickerHeader(
+                selectedDateIso = selectedDateIso,
+                onDateSelected = { newDate ->
+                    selectedDateIso = newDate
                 },
             )
 
@@ -200,22 +178,22 @@ fun OrdersScreen(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-            } else if (filteredOrders.isEmpty()) {
+            } else if (orders.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No orders found for $selectedMonth/$selectedYear.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("No orders found for ${formatOrdinalDate(selectedDateIso)}.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(filteredOrders) { order ->
+                    items(orders) { order ->
                         val customer = customers.find { it.id == order.customerId }
                         val custName = customer?.name ?: "Customer #${order.customerId}"
                         val business = customer?.businessName ?: "N/A"
                         val cell = customer?.cellNumber ?: "N/A"
                         val address = customer?.address ?: "N/A"
-                        val formattedDate = formatHumanDateTime(order.updatedAt ?: order.createdAt)
+                        val formattedDate = formatHumanDateTime(order.createdAt)
 
                         Card(
                             modifier = Modifier
@@ -280,8 +258,8 @@ fun OrdersScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = "Updated: $formattedDate",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        text = "Created: $formattedDate",
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Text(
@@ -514,6 +492,7 @@ fun OrderDetailsSubScreen(
             val address = customer?.address ?: orderDetails?.address ?: orderDetails?.customer?.address ?: "N/A"
             val createdDate = formatHumanDateTime(orderDetails?.createdAt ?: order.createdAt)
             val updatedDate = if (!orderDetails?.updatedAt.isNullOrBlank()) formatHumanDateTime(orderDetails!!.updatedAt!!) else null
+            val orderAmount = orderDetails?.amount ?: order.amount ?: 0
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -540,6 +519,72 @@ fun OrderDetailsSubScreen(
                     if (updatedDate != null) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(text = "Updated At: $updatedDate", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Redesigned Order Amount Hero Card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                shape = RoundedCornerShape(20.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Payments,
+                                    contentDescription = "Order Amount",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "TOTAL ORDER AMOUNT",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Rs. $orderAmount",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                    ) {
+                        Text(
+                            text = "PKR",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
                     }
                 }
             }
@@ -586,5 +631,38 @@ fun OrderDetailsSubScreen(
 }
 
 private fun formatHumanDateTime(isoString: String): String {
-    return PakistanTime.formatDateTime(isoString)
+    return try {
+        val normalized = isoString.trim().replace(" ", "T")
+        if (normalized.contains("T")) {
+            val parts = normalized.split("T")
+            val dateComps = parts[0].split("-")
+            val timeComps = if (parts.size > 1) parts[1].take(8).split(":") else emptyList()
+
+            if (dateComps.size == 3) {
+                val year = dateComps[0].toIntOrNull() ?: 2026
+                val month = (dateComps[1].toIntOrNull() ?: 1) - 1
+                val day = dateComps[2].toIntOrNull() ?: 1
+                val hour = if (timeComps.size >= 1) timeComps[0].toIntOrNull() ?: 0 else 0
+                val minute = if (timeComps.size >= 2) timeComps[1].toIntOrNull() ?: 0 else 0
+
+                val monthNames = arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+                val mStr = monthNames.getOrElse(month) { "Jan" }
+                val amPm = if (hour >= 12) "PM" else "AM"
+                val hour12 = when {
+                    hour == 0 -> 12
+                    hour > 12 -> hour - 12
+                    else -> hour
+                }
+                val minStr = if (minute < 10) "0$minute" else "$minute"
+
+                "$mStr $day, $year • $hour12:$minStr $amPm"
+            } else {
+                isoString
+            }
+        } else {
+            isoString
+        }
+    } catch (_: Exception) {
+        isoString
+    }
 }
